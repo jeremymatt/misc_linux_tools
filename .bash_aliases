@@ -50,6 +50,21 @@ tm() {
     fi
 }
 
+# Useage: del_zi <starting_directory>
+# Recursively search for and delete Zone.Identifier files
+del_zi () {
+    local start_dir="${1:-.}"
+
+    if [[ ! -d "$start_dir" ]]; then
+        echo "Error: '$start_dir' is not a directory"
+        return 1
+    fi
+
+    echo "Removing Zone.Identifier files under: $start_dir"
+    find "$start_dir" -type f -name '*:Zone.Identifier' -print -delete
+    echo "Done."
+}
+
 # Useage: findgrep <dir> <pattern>
 # Looks for instances of <pattern> in the file and directory names in <dir>
 findgrep() {
@@ -352,6 +367,7 @@ auto_unzip() {
         fi
     done
 }
+
 
 
 

@@ -1,11 +1,47 @@
 #!/bin/bash
 
+# List each function in ~/.bash_aliases (or a given file) along with the
+# comment lines directly above it.
+list_funcs() {
+    local file="${1:-$HOME/.bash_aliases}"
+
+    if [[ ! -r "$file" ]]; then
+        echo "list_funcs: cannot read $file" >&2
+        return 1
+    fi
+
+    awk '
+        # Collect consecutive unindented comment lines
+        /^#/ {
+            line = $0
+            sub(/^#+ ?/, "", line)
+            doc = doc "    " line "\n"
+            next
+        }
+        # Match "name() {", "function name {" and "function name() {"
+        /^(function[ \t]+[^ \t(){}]+|[^ \t(){}=$"]+[ \t]*\(\))[ \t]*(\(\))?[ \t]*([{(#].*)?$/ {
+            name = $0
+            sub(/^function[ \t]+/, "", name)
+            sub(/[ \t({].*$/, "", name)
+            printf "%s\n%s\n", name, (doc == "" ? "    (no description)\n" : doc)
+        }
+        # Anything else, including a blank line, breaks the association
+        { doc = "" }
+    ' "$file"
+}
+
+# Usage: git_acp <commit message>
+# Git add, commit, and push to current branch
 git_acp() {
         git add -A
         git commit -m "$1"
         git push
 }
 
+# Useage: tm or tm <session_name>
+# tm with no argument lists active tmux sessions
+# tm <session_name> connects to "session_name" if it exists.  If not, starts a new session
+# named "session_name" 
 tm() {
     if [ $# -eq 0 ]; then
         tmux ls
@@ -14,6 +50,8 @@ tm() {
     fi
 }
 
+# Useage: findgrep <dir> <pattern>
+# Looks for instances of <pattern> in the file and directory names in <dir>
 findgrep() {
     if [[ $# -lt 2 ]]; then
         echo "Usage: findgrep <dir> <pattern>" >&2
@@ -31,14 +69,11 @@ findgrep() {
 alias short_prompt="export PS1='${debian_chroot:+($debian_chroot)}\[\033[01;32m\]\u@\h\[\033[00m\]:\[\033[01;34m\]\W\[\033[00m\]\$ '"
 alias long_prompt="export PS1='${debian_chroot:+($debian_chroot)}\[\033[01;32m\]\u@\h\[\033[00m\]:\[\033[01;34m\]\w\[\033[00m\]\$ '"
 
-alias mount_drives="sudo mount -t drvfs V: /mnt/datanas && sudo mount -t drvfs Z: /mnt/z"
-alias goto_3d="cd /mnt/d/local_working/EOD_Datahub/eod3D_pipeline"
-alias goto_cs="cd /mnt/d/local_working/EOD_Datahub/circuit_sense/github/circuit-sense"
 
 alias python='python3'
 
-
-
+# Useage: git_clone --help
+# Tools to clone a repo using a https token
 git_clone() {
     # Config file path (modify as needed)
     local config_file="$HOME/.git_clone_config"
@@ -276,7 +311,47 @@ EOF
     git clone "$clone_url"
 }
 
+# Recursively find .zip files under the cwd, extract each to a folder of the
+# same name alongside it, and delete the zip only if extraction succeeded.
+auto_unzip() {
+    local zip dest
+    local -a zips
 
+    if ! command -v unzip >/dev/null; then
+        echo "auto_unzip: 'unzip' is not installed. Install it with: sudo apt-get install unzip" >&2
+        return 1
+    fi
+
+    # Build the list up front so newly extracted files don't affect the search
+    mapfile -d '' -t zips < <(find . -type f -iname '*.zip' -print0 | sort -z)
+
+    if (( ${#zips[@]} == 0 )); then
+        echo "No .zip files found in $PWD"
+        return 0
+    fi
+
+    for zip in "${zips[@]}"; do
+        dest="${zip%.*}"
+
+        if [[ -e "$dest" ]]; then
+            echo "[SKIPPED] $zip: $dest already exists"
+            continue
+        fi
+
+        # Test integrity first, then extract.
+        # -P '' makes password-protected zips fail instead of prompting.
+        if unzip -tqq -P '' "$zip" && unzip -q -P '' "$zip" -d "$dest"; then
+            echo "[SUCCESS] Extracted $zip -> $dest"
+            if command rm -f -- "$zip"; then
+                echo "[DELETED] $zip"
+            else
+                echo "[WARNING] Could not delete $zip"
+            fi
+        else
+            echo "[FAILED]  Could not extract $zip (zip kept)"
+        fi
+    done
+}
 
 
 

@@ -1,16 +1,37 @@
 #!/bin/bash
 
-# List each function in ~/.bash_aliases (or a given file) along with the
-# comment lines directly above it.
+# Usage: list_funcs [--funcs | --aliases] [file]    (default: ~/.bash_aliases)
+# List each function and alias in a file along with the comment lines
+# directly above it. Use --funcs or --aliases to show only one category.
 list_funcs() {
-    local file="${1:-$HOME/.bash_aliases}"
+    local file="" funcs=0 aliases=0
+
+    while (( $# )); do
+        case "$1" in
+            --funcs)   funcs=1 ;;
+            --aliases) aliases=1 ;;
+            -*)
+                echo "list_funcs: unknown option: $1" >&2
+                echo "Usage: list_funcs [--funcs | --aliases] [file]" >&2
+                return 1
+                ;;
+            *) file="$1" ;;
+        esac
+        shift
+    done
+
+    file="${file:-$HOME/.bash_aliases}"
+    if (( ! funcs && ! aliases )); then funcs=1; aliases=1; fi
 
     if [[ ! -r "$file" ]]; then
         echo "list_funcs: cannot read $file" >&2
         return 1
     fi
 
-    awk '
+    awk -v funcs="$funcs" -v aliases="$aliases" '
+        function entry(name) {
+            return name "\n" (doc == "" ? "    (no description)\n" : doc) "\n"
+        }
         # Collect consecutive unindented comment lines
         /^#/ {
             line = $0
@@ -18,15 +39,28 @@ list_funcs() {
             doc = doc "    " line "\n"
             next
         }
+        # Match "alias name=..."
+        /^alias[ \t]+[^ \t=]+=/ {
+            name = $0
+            sub(/^alias[ \t]+/, "", name)
+            sub(/=.*$/, "", name)
+            alias_out = alias_out entry(name)
+            doc = ""
+            next
+        }
         # Match "name() {", "function name {" and "function name() {"
         /^(function[ \t]+[^ \t(){}]+|[^ \t(){}=$"]+[ \t]*\(\))[ \t]*(\(\))?[ \t]*([{(#].*)?$/ {
             name = $0
             sub(/^function[ \t]+/, "", name)
             sub(/[ \t({].*$/, "", name)
-            printf "%s\n%s\n", name, (doc == "" ? "    (no description)\n" : doc)
+            func_out = func_out entry(name)
         }
         # Anything else, including a blank line, breaks the association
         { doc = "" }
+        END {
+            if (funcs)   printf "=== Functions ===\n%s", (func_out == "" ? "(none)\n\n" : func_out)
+            if (aliases) printf "=== Aliases ===\n%s", (alias_out == "" ? "(none)\n\n" : alias_out)
+        }
     ' "$file"
 }
 
@@ -80,10 +114,17 @@ findgrep() {
     | grep -- "$pattern"
 }
 
+# Show only the current working directory in the prompt
 alias short_prompt="export PS1='${debian_chroot:+($debian_chroot)}\[\033[01;32m\]\u@\h\[\033[00m\]:\[\033[01;34m\]\W\[\033[00m\]\$ '"
-alias long_prompt="export PS1='${debian_chroot:+($debian_chroot)}\[\033[01;32m\]\u@\h\[\033[00m\]:\[\033[01;34m\]\w\[\033[00m\]\$ '"
-alias mount_r="sudo mount -t drvfs R: /mnt/r"
 
+# Show the full file path in the prompt
+alias long_prompt="export PS1='${debian_chroot:+($debian_chroot)}\[\033[01;32m\]\u@\h\[\033[00m\]:\[\033[01;34m\]\w\[\033[00m\]\$ '"
+
+# Mount the r drive
+# alias mount_r="sudo mount -t drvfs R: /mnt/r -o uid=$(id -u),gid=$(id -g)"
+alias mount_r="sudo mount -t drvfs R: /mnt/r -o uid=$(id -u),gid=$(id -g)"
+
+# default to python3 when calling python
 alias python='python3'
 
 # Useage: git_clone --help

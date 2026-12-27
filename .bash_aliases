@@ -30,7 +30,7 @@ list_funcs() {
     ' "$file"
 }
 
-# Usage: git_acp <commit message>
+# Usage: git_acp [commit message]
 # Git add, commit, and push to current branch
 git_acp() {
         git add -A
@@ -38,8 +38,7 @@ git_acp() {
         git push
 }
 
-# Useage: tm or tm <session_name>
-# tm with no argument lists active tmux sessions
+# Useage: tm [session_name]    (default: lists active tmux sessions)
 # tm <session_name> connects to "session_name" if it exists.  If not, starts a new session
 # named "session_name" 
 tm() {
@@ -50,8 +49,8 @@ tm() {
     fi
 }
 
-# Useage: del_zi <starting_directory>
-# Recursively search for and delete Zone.Identifier files
+# Useage: del_zi  [path]    (default: current directory)
+# Recursively search for and delete Zone.Identifier files in [path]
 del_zi () {
     local start_dir="${1:-.}"
 
@@ -65,8 +64,8 @@ del_zi () {
     echo "Done."
 }
 
-# Useage: findgrep <dir> <pattern>
-# Looks for instances of <pattern> in the file and directory names in <dir>
+# Useage: findgrep [dir] [pattern]
+# Looks for instances of [pattern] in the file and directory names in [dir]
 findgrep() {
     if [[ $# -lt 2 ]]; then
         echo "Usage: findgrep <dir> <pattern>" >&2
@@ -83,7 +82,7 @@ findgrep() {
 
 alias short_prompt="export PS1='${debian_chroot:+($debian_chroot)}\[\033[01;32m\]\u@\h\[\033[00m\]:\[\033[01;34m\]\W\[\033[00m\]\$ '"
 alias long_prompt="export PS1='${debian_chroot:+($debian_chroot)}\[\033[01;32m\]\u@\h\[\033[00m\]:\[\033[01;34m\]\w\[\033[00m\]\$ '"
-
+alias mount_r="sudo mount -t drvfs R: /mnt/r"
 
 alias python='python3'
 
@@ -326,10 +325,11 @@ EOF
     git clone "$clone_url"
 }
 
-# Recursively find .zip files under the cwd, extract each to a folder of the
+# Usage: auto_unzip [path]    (default: current directory)
+# Recursively find .zip files under path, extract each to a folder of the
 # same name alongside it, and delete the zip only if extraction succeeded.
 auto_unzip() {
-    local zip dest
+    local dir="${1:-.}" zip dest
     local -a zips
 
     if ! command -v unzip >/dev/null; then
@@ -337,11 +337,17 @@ auto_unzip() {
         return 1
     fi
 
-    # Build the list up front so newly extracted files don't affect the search
-    mapfile -d '' -t zips < <(find . -type f -iname '*.zip' -print0 | sort -z)
+    if [[ ! -d "$dir" ]]; then
+        echo "auto_unzip: not a directory: $dir" >&2
+        return 1
+    fi
+
+    # Build the list up front so newly extracted files don't affect the search.
+    # -H follows the given path if it is a symlink.
+    mapfile -d '' -t zips < <(find -H "$dir" -type f -iname '*.zip' -print0 | sort -z)
 
     if (( ${#zips[@]} == 0 )); then
-        echo "No .zip files found in $PWD"
+        echo "No .zip files found in $dir"
         return 0
     fi
 
@@ -367,8 +373,6 @@ auto_unzip() {
         fi
     done
 }
-
-
 
 
 

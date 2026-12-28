@@ -367,16 +367,14 @@ EOF
 }
 
 # Usage: auto_unzip [path]    (default: current directory)
-# Recursively find .zip files under path, extract each to a folder of the
-# same name alongside it, and delete the zip only if extraction succeeded.
+# Recursively find .zip and .rar files under path, extract each to a folder of
+# the same name alongside it, and delete the archive only if extraction
+# succeeded. Multi-part .rar sets are extracted and deleted as one archive.
 auto_unzip() {
-    local dir="${1:-.}" zip dest
-    local -a zips
-
-    if ! command -v unzip >/dev/null; then
-        echo "auto_unzip: 'unzip' is not installed. Install it with: sudo apt-get install unzip" >&2
-        return 1
-    fi
+    local dir="${1:-.}" archive dest tool stem err rc f missing=""
+    local part_re='^(.*)\.[pP][aA][rR][tT]0*([0-9]+)\.[rR][aA][rR]$'
+    local -a archives files
+    local -A first_part
 
     if [[ ! -d "$dir" ]]; then
         echo "auto_unzip: not a directory: $dir" >&2
@@ -385,36 +383,94 @@ auto_unzip() {
 
     # Build the list up front so newly extracted files don't affect the search.
     # -H follows the given path if it is a symlink.
-    mapfile -d '' -t zips < <(find -H "$dir" -type f -iname '*.zip' -print0 | sort -z)
+    mapfile -d '' -t archives < <(find -H "$dir" -type f \( -iname '*.zip' -o -iname '*.rar' \) -print0 | sort -z)
 
-    if (( ${#zips[@]} == 0 )); then
-        echo "No .zip files found in $dir"
+    if (( ${#archives[@]} == 0 )); then
+        echo "No .zip or .rar files found in $dir"
         return 0
     fi
 
-    for zip in "${zips[@]}"; do
-        dest="${zip%.*}"
+    # Note which multi-part sets (name.part1.rar, name.part2.rar, ...) have a part 1
+    for archive in "${archives[@]}"; do
+        if [[ "$archive" =~ $part_re ]] && (( 10#${BASH_REMATCH[2]} == 1 )); then
+            first_part["${BASH_REMATCH[1]}"]=1
+        fi
+    done
 
-        if [[ -e "$dest" ]]; then
-            echo "[SKIPPED] $zip: $dest already exists"
+    for archive in "${archives[@]}"; do
+        dest="${archive%.*}"
+        files=("$archive")      # everything to delete on success
+
+        case "${archive,,}" in
+            *.zip) tool=unzip ;;
+            *)     tool=unrar ;;
+        esac
+
+        if [[ "$tool" == unrar ]]; then
+            if [[ "$archive" =~ $part_re ]]; then
+                stem="${BASH_REMATCH[1]}"
+                if (( 10#${BASH_REMATCH[2]} != 1 )); then
+                    # Later parts are handled along with part 1
+                    [[ -n "${first_part["$stem"]}" ]] || echo "[SKIPPED] $archive: part 1 not found"
+                    continue
+                fi
+                dest="$stem"
+                files=()
+                for f in "${archives[@]}"; do
+                    [[ "$f" =~ $part_re && "${BASH_REMATCH[1]}" == "$stem" ]] && files+=("$f")
+                done
+            else
+                # Older multi-part naming: name.rar, name.r00, name.r01, ...
+                for f in "$dest".[rRsS][0-9][0-9]; do
+                    [[ -f "$f" ]] && files+=("$f")
+                done
+            fi
+        fi
+
+        if ! command -v "$tool" >/dev/null; then
+            if [[ "$missing" != *"$tool"* ]]; then
+                echo "auto_unzip: '$tool' is not installed. Install it with: sudo apt-get install $tool" >&2
+                missing+=" $tool"
+            fi
+            echo "[SKIPPED] $archive: '$tool' is not installed"
             continue
         fi
 
-        # Test integrity first, then extract.
-        # -P '' makes password-protected zips fail instead of prompting.
-        if unzip -tqq -P '' "$zip" && unzip -q -P '' "$zip" -d "$dest"; then
-            echo "[SUCCESS] Extracted $zip -> $dest"
-            if command rm -f -- "$zip"; then
-                echo "[DELETED] $zip"
-            else
-                echo "[WARNING] Could not delete $zip"
+        if [[ -e "$dest" ]]; then
+            echo "[SKIPPED] $archive: $dest already exists"
+            continue
+        fi
+
+        # Test integrity first, then extract. An empty password (-P '' / -p-)
+        # makes protected archives fail instead of prompting.
+        # For unzip, exit code 1 means warnings only (e.g. chmod not permitted).
+        err=""
+        rc=2
+        if [[ "$tool" == unzip ]]; then
+            if unzip -tqq -P '' "$archive"; then
+                err=$(unzip -q -P '' "$archive" -d "$dest" 2>&1); rc=$?
             fi
         else
-            echo "[FAILED]  Could not extract $zip (zip kept)"
+            if err=$(unrar t -idq -p- "$archive" 2>&1); then
+                err=$(unrar x -idq -p- -o- "$archive" "$dest/" 2>&1) && rc=0
+            fi
+        fi
+        if (( rc > 1 )) && [[ -n "$err" ]]; then echo "$err" >&2; fi
+
+        if (( rc <= 1 )); then
+            echo "[SUCCESS] Extracted $archive -> $dest"
+            for f in "${files[@]}"; do
+                if command rm -f -- "$f"; then
+                    echo "[DELETED] $f"
+                else
+                    echo "[WARNING] Could not delete $f"
+                fi
+            done
+        else
+            echo "[FAILED]  Could not extract $archive (archive kept)"
         fi
     done
+
+    [[ -z "$missing" ]]
 }
-
-
-
 
